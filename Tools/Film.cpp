@@ -2,7 +2,7 @@
 // Usage : ChainFilm <voix.wav> [secondes] | ffmpeg -f rawvideo -pix_fmt bgra -s 2560x1600 -r 30 -i - ...
 // Les images (BGRA, 2560 x 1600, 30 i/s) sortent sur stdout. Le plugin traite la voix en continu,
 // et les actions suivent le montage de la vidéo : analyse à 7,5 s (accélérée x4 pendant 3 s),
-// Avant / Après de 14 à 17,3 s, chaînes R&B Silk, Rage Scream, Afro Bounce, Trap Ad-libs, puis la bibliothèque à 24 s.
+// Spectre de 14 à 17,3 s, chaînes R&B silk, Rage scream, Warm lead, Démon, puis la bibliothèque à 24 s.
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -13,7 +13,7 @@ namespace
 int chainIndex (const char* name)
 {
     const auto& all = chain::chainPresets();
-    for (int i = 0; i < (int) all.size(); ++i) if (juce::String (all[(size_t) i].name) == name) return i;
+    for (int i = 0; i < (int) all.size(); ++i) if (juce::String::fromUTF8 (all[(size_t) i].name) == juce::String::fromUTF8 (name)) return i;
     return 0;
 }
 
@@ -39,7 +39,7 @@ int main (int argc, char** argv)
     const double rate = reader->sampleRate;
 
     ChainProcessor p;
-    p.setCurrentProgram (0);   // Trap Lead
+    p.setCurrentProgram (8);   // Trap lead
     constexpr int fps = 30, block = 400;
     const int perFrame = (int) std::lround (rate / fps);
     p.prepareToPlay (rate, block);
@@ -57,7 +57,7 @@ int main (int argc, char** argv)
     };
     walk (*e);
     if (ed == nullptr) return 1;
-    ed->select (slotOf (p, chain::Type::space));
+    ed->select (slotOf (p, chain::Type::vox));
 
     juce::AudioBuffer<float> b (2, block);
     juce::MidiBuffer midi;
@@ -81,10 +81,10 @@ int main (int argc, char** argv)
         { 7.5, [&] { p.startAnalysis(); } },
         { 14.0, [&] { ed->showBeforeAfter (true); } },
         { 17.3, [&] { ed->showBeforeAfter (false); } },
-        { 17.6, [&] { p.loadChain (chainIndex ("R&B Silk")); ed->select (slotOf (p, chain::Type::adlib)); } },
-        { 19.2, [&] { p.loadChain (chainIndex ("Rage Scream")); ed->select (slotOf (p, chain::Type::knock)); } },
-        { 20.8, [&] { p.loadChain (chainIndex ("Afro Bounce")); ed->select (slotOf (p, chain::Type::adlib)); } },
-        { 22.4, [&] { p.loadChain (chainIndex ("Trap Ad-libs")); ed->select (slotOf (p, chain::Type::adlib)); } },
+        { 17.6, [&] { p.loadChain (chainIndex ("R&B silk")); ed->select (slotOf (p, chain::Type::mod)); } },
+        { 19.2, [&] { p.loadChain (chainIndex ("Rage scream")); ed->select (slotOf (p, chain::Type::knock)); } },
+        { 20.8, [&] { p.loadChain (chainIndex ("Warm lead")); ed->select (slotOf (p, chain::Type::eq)); } },
+        { 22.4, [&] { p.loadChain (chainIndex ("Démon")); ed->select (slotOf (p, chain::Type::pitch)); } },
         { 24.0, [&] { ed->openPresets(); } },
     };
 
@@ -97,7 +97,7 @@ int main (int argc, char** argv)
         feed (p.isRecording() ? perFrame * 4 : perFrame);
         if (! p.isRecording() && p.isAnalysing())
             for (int wait = 0; wait < 200 && p.isAnalysing(); ++wait) { p.pollAnalysis(); juce::Thread::sleep (5); }
-        ed->advanceMeters (1.0 / fps);
+        ed->tick();
         auto img = e->createComponentSnapshot (e->getLocalBounds(), true, 2.0f).convertedToFormat (juce::Image::ARGB);
         juce::Image::BitmapData d (img, juce::Image::BitmapData::readOnly);
         for (int y = 0; y < img.getHeight(); ++y) std::fwrite (d.getLinePointer (y), 4, (size_t) img.getWidth(), stdout);

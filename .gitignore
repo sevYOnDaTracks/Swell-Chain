@@ -3,3 +3,5 @@ build-mac/
 dist/
 .DS_Store
 /dist-licence/
+build-ssd/
+._*

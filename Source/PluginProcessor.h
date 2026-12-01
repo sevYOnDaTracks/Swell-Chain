@@ -12,6 +12,9 @@ inline juce::String type (int s) { return "s" + juce::String (s) + "type"; }
 inline juce::String on (int s) { return "s" + juce::String (s) + "on"; }
 inline juce::String preset (int s) { return "s" + juce::String (s) + "preset"; }
 inline juce::String knob (int s, int k) { return "s" + juce::String (s) + "k" + juce::String (k); }
+inline juce::String sendOn (int s) { return juce::String (s == 0 ? "space" : "time") + "On"; }
+inline juce::String sendPreset (int s) { return juce::String (s == 0 ? "space" : "time") + "Preset"; }
+inline juce::String sendKnob (int s, int k) { return juce::String (s == 0 ? "space" : "time") + "K" + juce::String (k); }
 inline const juce::String input = "input", mix = "mix", output = "output", autoGain = "autoGain", bypass = "bypass", voiceType = "voiceType", solo = "solo";
 }
 
@@ -50,7 +53,11 @@ public:
 
     // Reading the chain (any thread).
     chain::SlotState slot (int s) const;
+    chain::SendState send (int s) const;
     int currentChainIndex() const { return currentChain; }
+    /** The name shown in the preset bar: the chain preset, the user chain, or « Nouvelle chaîne ». */
+    juce::String chainName() const;
+    juce::String chainStyle() const;
 
     // Editing the chain (message thread).
     void loadChain (int index);
@@ -61,6 +68,23 @@ public:
     void removeSlot (int s);
     void setSolo (int s);   // -1: none
     int soloSlot() const;
+    void setSlotOn (int s, bool on);
+    void newChain();        // every slot empty, sends off
+
+    // EQ slots: the bands (as in Swell EQ).
+    void setEqBand (int s, int band, const swelleq::BandSettings&, bool used);
+    int addEqBand (int s, const swelleq::BandSettings&);   // returns the band index, -1 if full
+    void removeEqBand (int s, int band);
+
+    // Parallel sends (0 Space, 1 Time).
+    void setSendOn (int s, bool on);
+    void setSendPreset (int s, int preset);
+    void setSendKnob (int s, int k, float realValue);
+
+    // Undo: whole-chain snapshots, taken by the interface at the end of each edit.
+    void pushUndo();
+    bool undo();
+    bool canUndo() const { return undoStack.size() > 1; }
 
     // The user's own chains: the current chain as data, and loading one back.
     juce::ValueTree captureChain() const;
@@ -84,9 +108,16 @@ public:
     vm::AnalysisResult analysisResult() const;
     chain::VoiceStats voiceStats() const;
     chain::VoiceSettings voiceSettings() const { return chain::suggest (voiceStats()); }
+    /** What the last « Adapter à ma voix » changed, as « Module · Réglage » / « avant → après » pairs. */
+    const juce::StringPairArray& lastAdaptChanges() const { return adaptChanges; }
+    juce::String lastAdaptSummary() const { return adaptSummary; }
+    int adaptCount() const { return adaptSerial; }
+    void undoAdapt();
 
     float takeInputPeak() { return engine.inputPeak.exchange (0); }
     float takeOutputPeak() { return engine.outputPeak.exchange (0); }
+    float takeReduction() { return engine.reduction.exchange (0); }
+    float takeMatchBand (int b) { return engine.matchBands[(size_t) juce::jlimit (0, 2, b)].exchange (0); }
     float autoGainDb() const { return engine.autoGainDb(); }
     int latencySamples() const { return engine.latency(); }
     double currentRate() const { return rate.load(); }
@@ -97,15 +128,20 @@ private:
     void render (juce::AudioBuffer<float>&, bool forceBypass);
     chain::ChainSettings currentSettings() const;
     void writeSlot (int s, const chain::SlotState&);
+    void writeSend (int s, const chain::SendState&);
+    void writeEq (int s, const chain::EqBands&);
+    chain::EqBands readEq (int s) const;
+    void recordChange (const juce::String& what, float before, float after, const juce::String& unit);
     void setParam (const juce::String& id, float value);
     void applyChain (const juce::ValueTree&);
     void applyResult (const vm::AnalysisResult&, const chain::VoiceStats&);
-    void applyVoice();   // the analysis settings, on the modules of the current chain
+    void applyVoice (bool record = false);   // the analysis settings, on the modules of the current chain
+    static void migrate (juce::ValueTree& stateTree);
 
     chain::Engine engine;
     std::vector<float> monoRight = std::vector<float> (512, 0.0f);
     std::atomic<double> rate { 48000 };
-    int currentChain = 0;
+    int currentChain = -1;
     juce::String userName;
     juce::AbstractFifo scopeFifo[2] { juce::AbstractFifo (16384), juce::AbstractFifo (16384) };
     std::vector<float> scopeData[2] { std::vector<float> (16384), std::vector<float> (16384) };
@@ -129,6 +165,16 @@ private:
 
     juce::ValueTree slotsAB[2];
     int ab = 0;
+
+    // EQ bands of each slot: used, on, type, slope, frequency, gain, Q (7 values per band), read by the audio thread.
+    static constexpr int eqValues = 7;
+    std::array<std::array<std::atomic<float>, swelleq::maxBands * eqValues>, chain::slotCount> eqStore {};
+
+    std::vector<juce::ValueTree> undoStack;
+    juce::ValueTree beforeAdapt;
+    juce::StringPairArray adaptChanges;
+    juce::String adaptSummary;
+    int adaptSerial = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChainProcessor)
 };

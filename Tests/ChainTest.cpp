@@ -91,6 +91,7 @@ int main()
             ChainSettings c; c.autoGain = false;
             c.slots[2].type = (Type) t;
             c.slots[2].knobs = presetKnobs ((Type) t, 0);
+            if ((Type) t == Type::eq) c.slots[2].eq = eqBandsFor (1);
             auto in = voice (rate, 3.0);
             auto r = run (e, in, c, 480);
             const double level = rmsDb (r.left, in.size() / 2, in.size());
@@ -105,6 +106,7 @@ int main()
         Engine e; e.prepare (48000, 512);
         ChainSettings c; c.autoGain = true;
         c.slots = slotsFor (p);
+        c.sends = sendsFor (p);
         auto in = voice (48000, 8.0, 11);
         auto r = run (e, in, c);
         const double gap = rmsDb (r.left, in.size() * 5 / 8, in.size()) - rmsDb (in, in.size() * 5 / 8, in.size());
@@ -116,7 +118,7 @@ int main()
     for (const auto& p : chainPresets())
     {
         Engine e; e.prepare (48000, 512);
-        ChainSettings c; c.slots = slotsFor (p);
+        ChainSettings c; c.slots = slotsFor (p); c.sends = sendsFor (p);
         auto r = run (e, std::vector<float> (48000, 0.0f), c);
         if (peak (r) > 1e-5f) { check (false, p.name, peak (r)); }
     }
@@ -130,6 +132,7 @@ int main()
         auto in = voice (48000, 2.0);
         run (e, in, c);
         for (auto& s : c.slots) s.on = false;
+        run (e, std::vector<float> (48000 * 2, 0.0f), c);   // let the module fades finish
         auto r = run (e, in, c);
         double err = 0;
         const size_t d = (size_t) e.latency();
@@ -172,9 +175,10 @@ int main()
         auto in = voice (48000, 4.0, 13);
         run (e, in, c);
         double worst = 0;
-        for (int target : { 23, 16, 6, 2 })   // Rage Scream, Afro Bounce, R&B Silk, Trap Ad-libs
+        for (int target : { 10, 15, 1, 20 })   // Rage scream, Warm lead, R&B silk, Throw
         {
             c.slots = slotsFor (chainPresets()[(size_t) target]);
+            c.sends = sendsFor (chainPresets()[(size_t) target]);
             e.requestFastAdapt();
             auto r = run (e, voice (48000, 2.0, 17 + (unsigned) target), c);
             const size_t from = 48000 / 2, to = r.left.size();
@@ -182,6 +186,37 @@ int main()
             worst = std::max (worst, std::abs (rmsDb (r.left, from, to) - rmsDb (reference, from, to)));
         }
         check (worst < 4, "changement de chaîne : écart de niveau max après 0,5 s (dB)", worst);
+    }
+
+    // 9. An EQ with no band (Neutre) is transparent: the dry signal, delayed.
+    {
+        Engine e; e.prepare (48000, 512);
+        ChainSettings c; c.autoGain = false;
+        c.slots[0].type = Type::eq; c.slots[0].knobs = presetKnobs (Type::eq, 0); c.slots[0].eq = eqBandsFor (0);
+        auto in = voice (48000, 1.0);
+        auto r = run (e, in, c);
+        double err = 0;
+        const size_t d = (size_t) e.latency();
+        for (size_t i = 4800; i < in.size(); ++i) err = std::max (err, (double) std::abs (r.left[i] - in[i - d]));
+        check (err < 1e-5, "EQ neutre : transparent (écart max)", err);
+    }
+
+    // 10. The sends are parallel: with only Space and Time on, the output is the dry voice plus their returns,
+    //     and their tails die out after the voice stops.
+    for (int w = 0; w < sendCount; ++w)
+    {
+        Engine e; e.prepare (48000, 512);
+        ChainSettings c; c.autoGain = false;
+        c.sends[(size_t) w].on = true; c.sends[(size_t) w].knobs = sendPresetKnobs ((Send) w, 0);
+        auto in = voice (48000, 2.0);
+        in.resize (48000 * 14, 0.0f);
+        auto r = run (e, in, c);
+        double diff = 0;
+        const size_t d = (size_t) e.latency();
+        for (size_t i = 24000; i < 48000 * 2; ++i) diff = std::max (diff, (double) std::abs (r.left[i] - in[i - d]));
+        const double tail = rmsDb (r.left, 48000 * 13, 48000 * 14);
+        char label[128]; std::snprintf (label, sizeof label, "envoi %s : retour ajouté, queue éteinte après 11 s (dB)", sendInfo ((Send) w).name);
+        check (finite (r) && diff > 1e-3 && peak (r) < 4 && tail < -70, label, tail);
     }
 
     std::printf (failures ? "\n%d test(s) en échec\n" : "\nTous les tests passent\n", failures);

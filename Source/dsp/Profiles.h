@@ -20,10 +20,10 @@ struct Profile
 inline const std::array<Profile, 4>& profiles()
 {
     static const std::array<Profile, 4> list {{
-        { "Late Night", "Posé sur les basses", { -2.0f, -3.0f, 1.0f, 1.0f }, { 2.0f, 1.0f, 1.0f } },
-        { "Neon Auto", "Dense, pour l'Auto-Tune", { 0.0f, -2.0f, -1.0f, 2.0f }, { 4.0f, 4.0f, 2.0f } },
-        { "Diva Power", "Puissant et en avant", { -1.0f, -3.0f, 3.0f, 2.0f }, { 2.0f, 3.0f, 2.0f } },
-        { "Sharp Flow", "Net et très présent", { -2.0f, -3.0f, 2.0f, 3.0f }, { 5.0f, 3.0f, 3.0f } },
+        { "Late night", "Posé sur les basses", { -2.0f, -3.0f, 1.0f, 1.0f }, { 2.0f, 1.0f, 1.0f } },
+        { "Neon auto", "Dense, pour l'Auto-Tune", { 0.0f, -2.0f, -1.0f, 2.0f }, { 4.0f, 4.0f, 2.0f } },
+        { "Diva power", "Puissant et en avant", { -1.0f, -3.0f, 3.0f, 2.0f }, { 2.0f, 3.0f, 2.0f } },
+        { "Sharp flow", "Net et très présent", { -2.0f, -3.0f, 2.0f, 3.0f }, { 5.0f, 3.0f, 3.0f } },
     }};
     return list;
 }
