@@ -58,6 +58,7 @@ public:
     /** The name shown in the preset bar: the chain preset, the user chain, or « Nouvelle chaîne ». */
     juce::String chainName() const;
     juce::String chainStyle() const;
+    bool isUserChain() const { return userName.isNotEmpty(); }   // its name is the user's own: never translated
 
     // Editing the chain (message thread).
     void loadChain (int index);

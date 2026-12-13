@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "BinaryData.h"
+#include "ChainText.h"
 #include <map>
 
 namespace ui
@@ -19,19 +20,21 @@ static juce::Font font (float size, bool bold = false)
 }
 
 static juce::String fromUtf8 (const char* s) { return juce::String::fromUTF8 (s); }
+using chain::tx;
+using swell::tr;
 
-/** A value in its unit, in French (comma, kHz, Off for the gate). */
+/** A value in its unit (decimal comma in French and Spanish, kHz, Off for the gate). */
 static juce::String formatValue (float v, const juce::String& unit)
 {
-    if (unit == "Hz") return v >= 1000 ? juce::String (v / 1000.0f, v >= 10000 ? 1 : 2).replace (".", ",") + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
-    if (unit == "q") return juce::String (v, 2).replace (".", ",");
+    if (unit == "Hz") return v >= 1000 ? chain::decimal (juce::String (v / 1000.0f, v >= 10000 ? 1 : 2)) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
+    if (unit == "q") return chain::decimal (juce::String (v, 2));
     if (unit == "gate") return v <= -59.5f ? juce::String ("Off") : juce::String (juce::roundToInt (v)) + " dB";
     if (unit == "dB" || unit == "st")
     {
         juce::String t = std::abs (v) < 10 ? juce::String (v, 1) : juce::String (juce::roundToInt (v));
         if (v > 0.05f) t = "+" + t;
         if (t == "-0,0" || t == "-0.0") t = "0.0";
-        return t.replace (".", ",") + " " + unit;
+        return chain::decimal (t) + " " + unit;
     }
     if (unit.isEmpty()) return {};
     return juce::String (juce::roundToInt (v)) + " " + unit;
@@ -119,52 +122,132 @@ static int iconFor (ChainEditor& ed, int index)
 }
 
 //==============================================================================
-/** What a control does, in plain words (tooltips). module: the module's name, or "" for the output panel. */
+/** What a control does, in plain words (tooltips). module: the module's name, or "" for the output panel.
+    The keys are the French names of the tables (Modules.h): only the text shown is translated. */
 static juce::String helpFor (const juce::String& module, const juce::String& label)
 {
-    static const std::map<std::string, const char*> help {
-        { "Vocal match/Intensité", "Dose de la correction automatique (EQ et compression). 50 % = le profil choisi." },
-        { "Vocal match/Anti-résonance", "Atténue les fréquences qui sonnent dur dans ta voix. Agit après « Adapter à ma voix »." },
-        { "Vox/Nettoyage", "Coupe le grave inutile et la boue du bas-médium." },
-        { "Vox/Compression", "Rend le volume de la voix plus régulier." },
-        { "Vox/Sifflantes", "Adoucit les « s » et les « ch » trop forts." },
-        { "Vox/Air", "Ajoute de l'air et de la brillance dans les aigus." },
-        { "Vox/Chaleur", "Ajoute une saturation douce : plus de corps." },
-        { "Vocal lift/Présence", "Fait avancer la voix dans le mix sans la rendre plus forte." },
-        { "Lead/Compression", "Un seul bouton : plus tu montes, plus la voix est tenue et devant." },
-        { "Lead/Anti-bruit", "Coupe le bruit entre les phrases. Tout à gauche : désactivé." },
-        { "Lead/Gain", "Volume après la compression." },
-        { "Knock/Saturation", "Ajoute du grain et de la chaleur." },
-        { "Knock/Attaque", "Renforce le début des mots." },
-        { "Pitch/Hauteur", "Décale la voix en demi-tons (-12 = une octave plus bas)." },
-        { "Pitch/Désaccord", "Léger décalage en centièmes, pour un effet de doublure." },
-        { "Color/Grain", "Intensité de l'effet (cassette, radio, téléphone…)." },
-        { "Color/Brillance", "Effet plus sombre ou plus brillant." },
-        { "Mod/Vitesse", "Vitesse du mouvement." },
-        { "Mod/Profondeur", "Ampleur du mouvement." },
-        { "Gate/Seuil", "Niveau sous lequel le gate se ferme. Monte-le si le bruit passe encore, baisse-le s'il coupe des fins de mots." },
-        { "Gate/Réduction", "De combien le bruit baisse quand tu ne chantes pas. -60 dB = silence total, -12 dB = discret." },
-        { "Gate/Maintien", "Temps pendant lequel le gate reste ouvert après ta dernière syllabe." },
-        { "Gate/Relâchement", "Vitesse de fermeture : court = coupe net, long = fondu naturel." },
-        { "Space/Taille", "Taille de la pièce." },
-        { "Space/Pré-délai", "Petit temps avant la reverb : la voix reste nette." },
-        { "Time/Répétitions", "Nombre d'échos." },
-        { "Time/Brillance", "Échos plus sombres ou plus brillants." },
-        { "EQ/Fréquence", "Fréquence de la bande choisie." },
-        { "EQ/Gain", "Monte ou baisse la bande choisie." },
-        { "EQ/Q", "Largeur de la bande : petit = large, grand = étroit. Aussi à la molette sur la courbe." },
-        { "/Entrée", "Volume avant la chaîne (réglé par « Adapter à ma voix »)." },
-        { "/Mix", "Dosage entre la voix d'origine et toute la chaîne." },
-        { "/Gain", "Volume final, après la chaîne." },
-        { "Largeur", "Largeur stéréo : 0 % = mono, 100 % = d'origine, 150 % = plus large." },
-        { "Envoi", "Quantité de voix envoyée dans l'effet." },
-        { "Voix devant", "Baisse l'effet quand tu chantes et le laisse revenir dans les silences." },
-        { "Ping-pong", "Les échos alternent entre la gauche et la droite." },
-        { "Mix", "Dosage entre la voix d'origine et l'effet." },
-        { "Sortie", "Volume en sortie du module." },
+    struct Help { const char* en; const char* fr; const char* es; };
+    static const std::map<std::string, Help> help {
+        { "Vocal match/Intensité", { "Amount of automatic correction (EQ and compression). 50 % = the chosen profile.",
+                                 "Dose de la correction automatique (EQ et compression). 50 % = le profil choisi.",
+                                 "Cantidad de corrección automática (EQ y compresión). 50 % = el perfil elegido." } },
+        { "Vocal match/Anti-résonance", { "Softens the frequencies that sound harsh in your voice. Works after “Fit to my voice”.",
+                                      "Atténue les fréquences qui sonnent dur dans ta voix. Agit après « Adapter à ma voix ».",
+                                      "Atenúa las frecuencias que suenan duras en tu voz. Actúa después de «Adaptar a mi voz»." } },
+        { "Vox/Nettoyage", { "Cuts useless lows and low-mid mud.",
+                         "Coupe le grave inutile et la boue du bas-médium.",
+                         "Corta los graves inútiles y el barro de los medios graves." } },
+        { "Vox/Compression", { "Makes the voice level more even.",
+                           "Rend le volume de la voix plus régulier.",
+                           "Hace más regular el volumen de la voz." } },
+        { "Vox/Sifflantes", { "Softens harsh “s” and “sh” sounds.",
+                          "Adoucit les « s » et les « ch » trop forts.",
+                          "Suaviza las «s» y «ch» demasiado fuertes." } },
+        { "Vox/Air", { "Adds air and sparkle in the highs.",
+                   "Ajoute de l'air et de la brillance dans les aigus.",
+                   "Añade aire y brillo en los agudos." } },
+        { "Vox/Chaleur", { "Adds gentle saturation: more body.",
+                       "Ajoute une saturation douce : plus de corps.",
+                       "Añade una saturación suave: más cuerpo." } },
+        { "Vocal lift/Présence", { "Brings the voice forward in the mix without making it louder.",
+                               "Fait avancer la voix dans le mix sans la rendre plus forte.",
+                               "Adelanta la voz en la mezcla sin subir su volumen." } },
+        { "Lead/Compression", { "One knob: the higher, the more controlled and upfront the voice.",
+                            "Un seul bouton : plus tu montes, plus la voix est tenue et devant.",
+                            "Un solo mando: cuanto más subes, más controlada y al frente está la voz." } },
+        { "Lead/Anti-bruit", { "Cuts the noise between phrases. Fully left: off.",
+                           "Coupe le bruit entre les phrases. Tout à gauche : désactivé.",
+                           "Corta el ruido entre frases. Todo a la izquierda: desactivado." } },
+        { "Lead/Gain", { "Level after the compression.",
+                     "Volume après la compression.",
+                     "Volumen después de la compresión." } },
+        { "Knock/Saturation", { "Adds grit and warmth.",
+                            "Ajoute du grain et de la chaleur.",
+                            "Añade grano y calidez." } },
+        { "Knock/Attaque", { "Strengthens the start of words.",
+                         "Renforce le début des mots.",
+                         "Refuerza el inicio de las palabras." } },
+        { "Pitch/Hauteur", { "Shifts the voice in semitones (-12 = one octave down).",
+                         "Décale la voix en demi-tons (-12 = une octave plus bas).",
+                         "Desplaza la voz en semitonos (-12 = una octava más baja)." } },
+        { "Pitch/Désaccord", { "Slight shift in cents, for a doubling effect.",
+                           "Léger décalage en centièmes, pour un effet de doublure.",
+                           "Ligero desplazamiento en cents, para un efecto de doblaje." } },
+        { "Color/Grain", { "Amount of the effect (tape, radio, phone…).",
+                       "Intensité de l'effet (cassette, radio, téléphone…).",
+                       "Intensidad del efecto (casete, radio, teléfono…)." } },
+        { "Color/Brillance", { "Darker or brighter effect.",
+                           "Effet plus sombre ou plus brillant.",
+                           "Efecto más oscuro o más brillante." } },
+        { "Mod/Vitesse", { "Speed of the movement.",
+                       "Vitesse du mouvement.",
+                       "Velocidad del movimiento." } },
+        { "Mod/Profondeur", { "Amount of the movement.",
+                          "Ampleur du mouvement.",
+                          "Amplitud del movimiento." } },
+        { "Gate/Seuil", { "Level below which the gate closes. Raise it if noise still gets through, lower it if it cuts word endings.",
+                      "Niveau sous lequel le gate se ferme. Monte-le si le bruit passe encore, baisse-le s'il coupe des fins de mots.",
+                      "Nivel por debajo del cual se cierra el gate. Súbelo si el ruido aún pasa, bájalo si corta finales de palabras." } },
+        { "Gate/Réduction", { "How much the noise drops when you're not singing. -60 dB = total silence, -12 dB = subtle.",
+                          "De combien le bruit baisse quand tu ne chantes pas. -60 dB = silence total, -12 dB = discret.",
+                          "Cuánto baja el ruido cuando no cantas. -60 dB = silencio total, -12 dB = discreto." } },
+        { "Gate/Maintien", { "How long the gate stays open after your last syllable.",
+                         "Temps pendant lequel le gate reste ouvert après ta dernière syllabe.",
+                         "Tiempo que el gate permanece abierto tras tu última sílaba." } },
+        { "Gate/Relâchement", { "Closing speed: short = clean cut, long = natural fade.",
+                            "Vitesse de fermeture : court = coupe net, long = fondu naturel.",
+                            "Velocidad de cierre: corto = corte seco, largo = fundido natural." } },
+        { "Space/Taille", { "Size of the room.",
+                        "Taille de la pièce.",
+                        "Tamaño de la sala." } },
+        { "Space/Pré-délai", { "Short gap before the reverb: the voice stays clear.",
+                           "Petit temps avant la reverb : la voix reste nette.",
+                           "Breve espacio antes de la reverb: la voz sigue nítida." } },
+        { "Time/Répétitions", { "Number of echoes.",
+                            "Nombre d'échos.",
+                            "Número de ecos." } },
+        { "Time/Brillance", { "Darker or brighter echoes.",
+                          "Échos plus sombres ou plus brillants.",
+                          "Ecos más oscuros o más brillantes." } },
+        { "EQ/Fréquence", { "Frequency of the selected band.",
+                        "Fréquence de la bande choisie.",
+                        "Frecuencia de la banda elegida." } },
+        { "EQ/Gain", { "Boosts or cuts the selected band.",
+                   "Monte ou baisse la bande choisie.",
+                   "Sube o baja la banda elegida." } },
+        { "EQ/Q", { "Band width: low = wide, high = narrow. Also with the mouse wheel on the curve.",
+                "Largeur de la bande : petit = large, grand = étroit. Aussi à la molette sur la courbe.",
+                "Anchura de la banda: bajo = ancha, alto = estrecha. También con la rueda del ratón en la curva." } },
+        { "/Entrée", { "Level before the chain (set by “Fit to my voice”).",
+                   "Volume avant la chaîne (réglé par « Adapter à ma voix »).",
+                   "Volumen antes de la cadena (lo ajusta «Adaptar a mi voz»)." } },
+        { "/Mix", { "Balance between the original voice and the whole chain.",
+                "Dosage entre la voix d'origine et toute la chaîne.",
+                "Balance entre la voz original y toda la cadena." } },
+        { "/Gain", { "Final level, after the chain.",
+                 "Volume final, après la chaîne.",
+                 "Volumen final, después de la cadena." } },
+        { "Largeur", { "Stereo width: 0 % = mono, 100 % = original, 150 % = wider.",
+                   "Largeur stéréo : 0 % = mono, 100 % = d'origine, 150 % = plus large.",
+                   "Anchura estéreo: 0 % = mono, 100 % = original, 150 % = más ancha." } },
+        { "Envoi", { "How much voice is sent into the effect.",
+                 "Quantité de voix envoyée dans l'effet.",
+                 "Cantidad de voz enviada al efecto." } },
+        { "Voix devant", { "Lowers the effect while you sing and lets it come back in the gaps.",
+                       "Baisse l'effet quand tu chantes et le laisse revenir dans les silences.",
+                       "Baja el efecto mientras cantas y lo deja volver en los silencios." } },
+        { "Ping-pong", { "Echoes alternate between left and right.",
+                     "Les échos alternent entre la gauche et la droite.",
+                     "Los ecos alternan entre izquierda y derecha." } },
+        { "Mix", { "Balance between the original voice and the effect.",
+               "Dosage entre la voix d'origine et l'effet.",
+               "Balance entre la voz original y el efecto." } },
+        { "Sortie", { "Output level of the module.",
+                  "Volume en sortie du module.",
+                  "Volumen de salida del módulo." } },
     };
     for (const auto& key : { module + "/" + label, label })
-        if (auto it = help.find (key.toStdString()); it != help.end()) return juce::String::fromUTF8 (it->second);
+        if (auto it = help.find (key.toStdString()); it != help.end()) return tr (it->second.en, it->second.fr, it->second.es);
     return {};
 }
 
@@ -221,7 +304,7 @@ public:
         g.setFont (font (dial < 70 ? 12.0f : 13.0f, true));
         g.drawText (disabled ? fromUtf8 ("–") : formatValue (value, unit), 0, dial + 4, getWidth(), 16, juce::Justification::centred);
         g.setColour (col::mut); g.setFont (font (11));
-        g.drawText (label, 0, dial + 22, getWidth(), 14, juce::Justification::centred);
+        g.drawText (tx (label), 0, dial + 22, getWidth(), 14, juce::Justification::centred);
     }
 
     void mouseDown (const juce::MouseEvent& e) override
@@ -270,7 +353,7 @@ public:
         g.setColour (on ? juce::Colours::white : juce::Colour (0xffcfd2d8));
         g.fillEllipse (on ? sw.getRight() - 21 : sw.getX() + 3, sw.getY() + 3, 18, 18);
         g.setColour (col::mut); g.setFont (font (11));
-        g.drawText (label, 0, 66, getWidth(), 14, juce::Justification::centred);
+        g.drawText (tx (label), 0, 66, getWidth(), 14, juce::Justification::centred);
     }
     void mouseUp (const juce::MouseEvent&) override { on = ! on; repaint(); if (onChange) onChange (on); }
 };
@@ -416,7 +499,7 @@ public:
         for (auto* b : { &prev, &next }) { addAndMakeVisible (*b); b->style = 4; }
         prev.onClick = [this] { step (-1); };
         next.onClick = [this] { step (1); };
-        addAndMakeVisible (undo); undo.icon = iconUndo; undo.setTooltip ("Annuler");
+        addAndMakeVisible (undo); undo.icon = iconUndo; undo.setTooltip (tr ("Undo", "Annuler", "Deshacer"));
         undo.onClick = [this] { if (ed.processor.undo()) ed.refreshAll(); };
         addAndMakeVisible (ab);
         ab.onChange = [this] (int i) { ed.processor.switchAB (i); ed.refreshAll(); };
@@ -462,7 +545,8 @@ public:
         g.setColour (col::line); g.drawRoundedRectangle (r.reduced (0.5f), 7, 1);
         g.drawVerticalLine (presetBox.getX() + 34, r.getY(), r.getBottom());
         g.drawVerticalLine (presetBox.getRight() - 34, r.getY(), r.getBottom());
-        const auto style = ed.processor.chainStyle(), name = ed.processor.chainName();
+        const auto style = tx (ed.processor.chainStyle());
+        const auto name = ed.processor.isUserChain() ? ed.processor.chainName() : tx (ed.processor.chainName());
         auto f = font (13, true);
         const float nameW = juce::GlyphArrangement::getStringWidth (f, name);
         const float tagW = style.isEmpty() ? 0 : juce::GlyphArrangement::getStringWidth (font (10), style) + 12;
@@ -502,9 +586,9 @@ public:
     SlotTile (ChainEditor& e, int i) : ed (e), index (i) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
     juce::String getTooltip() override
     {
-        if (isSend()) return fromUtf8 (chain::sendInfo ((chain::Send) (index - chain::slotCount)).role);
-        if (isEmpty()) return fromUtf8 ("Ajouter un module à la suite de la chaîne");
-        return fromUtf8 (chain::info (ed.processor.slot (index).type).role);
+        if (isSend()) return tx (chain::sendInfo ((chain::Send) (index - chain::slotCount)).role);
+        if (isEmpty()) return tr ("Add a module at the end of the chain", "Ajouter un module à la suite de la chaîne", "Añadir un módulo al final de la cadena");
+        return tx (chain::info (ed.processor.slot (index).type).role);
     }
     bool isSend() const { return index >= chain::slotCount; }
     bool isEmpty() const { return ! isSend() && ed.processor.slot (index).type == chain::Type::empty; }
@@ -526,7 +610,7 @@ public:
             g.fillPath (dashed);
             if (dropTarget) { g.setColour (col::mut); g.drawRoundedRectangle (r.expanded (2), 9, 1); }
             g.setColour (hover ? col::mut : col::dim); g.setFont (font (12));
-            g.drawText ("+ Module", getLocalBounds(), juce::Justification::centred);
+            g.drawText (tr ("+ Module", "+ Module", "+ Módulo"), getLocalBounds(), juce::Justification::centred);
             return;
         }
         const bool on = isSend() ? ed.processor.send (ed.selected == index ? index - chain::slotCount : index - chain::slotCount).on
@@ -546,15 +630,15 @@ public:
         if (isSend())
         {
             const auto st = ed.processor.send (index - chain::slotCount);
-            name = fromUtf8 (chain::sendInfo ((chain::Send) (index - chain::slotCount)).name);
-            sub = "Envoi " + juce::String (juce::roundToInt (st.knobs[0])) + " %";
+            name = tx (chain::sendInfo ((chain::Send) (index - chain::slotCount)).name);
+            sub = tx ("Envoi") + " " + juce::String (juce::roundToInt (st.knobs[0])) + " %";
         }
         else
         {
             const auto st = ed.processor.slot (index);
             const auto& inf = chain::info (st.type);
-            name = fromUtf8 (inf.shortName);
-            sub = inf.presets.empty() ? juce::String() : fromUtf8 (inf.presets[(size_t) juce::jlimit (0, (int) inf.presets.size() - 1, st.preset)].c_str());
+            name = tx (inf.shortName);
+            sub = inf.presets.empty() ? juce::String() : tx (inf.presets[(size_t) juce::jlimit (0, (int) inf.presets.size() - 1, st.preset)].c_str());
             if (ed.processor.soloSlot() == index) { g.setColour (col::yellow); g.fillEllipse ((float) getWidth() - 44, (float) getHeight() / 2 - 3, 6, 6); }
         }
         const float textX = 45, textW = (float) getWidth() - textX - (isSend() ? 36 : 50);
@@ -627,15 +711,19 @@ class Scope final : public juce::Component
 public:
     static constexpr int columns = 420, points = 220, fftOrder = 11, fftSize = 1 << fftOrder;
 
-    explicit Scope (ChainEditor& e) : ed (e), view ({ "Signal", "Spectre" }, true), voice ({ "Grave", fromUtf8 ("Médium"), fromUtf8 ("Aiguë") }, true),
+    explicit Scope (ChainEditor& e) : ed (e), view (tr ({ { "Signal", "Signal", "Señal" }, { "Spectrum", "Spectre", "Espectro" } }), true), voice ({ tx ("Grave"), tx ("Médium"), tx ("Aiguë") }, true),
                                       fft (fftOrder), window ((size_t) fftSize, juce::dsp::WindowingFunction<float>::hann, false)
     {
         addAndMakeVisible (view);
         view.onChange = [this] (int i) { spectrum = i == 1; repaint(); };
         addAndMakeVisible (adapt);
         adapt.onClick = [this] { if (! ed.processor.isAnalysing()) { card = false; ed.processor.startAnalysis(); } };
-        adapt.setTooltip (fromUtf8 ("Chante 12 secondes : la chaîne se règle sur ta voix (volume, compression, sifflantes, EQ)."));
-        view.setTooltip (fromUtf8 ("Signal : la forme d'onde et la compression. Spectre : les fréquences et la courbe de l'EQ."));
+        adapt.setTooltip (tr ("Sing for 12 seconds: the chain sets itself to your voice (level, compression, sibilance, EQ).",
+                              "Chante 12 secondes : la chaîne se règle sur ta voix (volume, compression, sifflantes, EQ).",
+                              "Canta 12 segundos: la cadena se ajusta a tu voz (volumen, compresión, sibilantes, EQ)."));
+        view.setTooltip (tr ("Signal: the waveform and the compression. Spectrum: the frequencies and the EQ curve.",
+                             "Signal : la forme d'onde et la compression. Spectre : les fréquences et la courbe de l'EQ.",
+                             "Señal: la forma de onda y la compresión. Espectro: las frecuencias y la curva del EQ."));
         addAndMakeVisible (voice);
         voice.onChange = [this] (int i)
         {
@@ -718,8 +806,8 @@ public:
 
         if (ed.processor.adaptCount() != lastAdapt) { lastAdapt = ed.processor.adaptCount(); showCard(); }
         const bool rec = ed.processor.isAnalysing();
-        adapt.setButtonText (rec ? fromUtf8 ("Chante… ") + juce::String (juce::jmax (1, juce::roundToInt (12 * (1 - ed.processor.analysisProgress())))) + " s"
-                                 : fromUtf8 ("Adapter à ma voix"));
+        adapt.setButtonText (rec ? tr ("Sing… ", "Chante… ", "Canta… ") + juce::String (juce::jmax (1, juce::roundToInt (12 * (1 - ed.processor.analysisProgress())))) + " s"
+                                 : tr ("Fit to my voice", "Adapter à ma voix", "Adaptar a mi voz"));
         voice.setIndexQuiet (juce::roundToInt (ed.processor.state.getRawParameterValue (ids::voiceType)->load()));
         repaint();
     }
@@ -1000,7 +1088,7 @@ private:
         g.setColour (col::dim);
         g.drawText ("0", (int) x1 + 8, (int) laneT, 44, 12, juce::Justification::centredLeft);
         g.drawText ("-12 dB", (int) x1 + 8, (int) (laneT + laneH) - 10, 44, 12, juce::Justification::centredLeft);
-        g.setColour (col::mut); g.drawText (fromUtf8 ("Réduction"), (int) x0 + 6, (int) (laneT + laneH) - 16, 100, 12, juce::Justification::centredLeft);
+        g.setColour (col::mut); g.drawText (tx ("Réduction"), (int) x0 + 6, (int) (laneT + laneH) - 16, 100, 12, juce::Justification::centredLeft);
         g.setColour (juce::Colours::white.withAlpha (0.19f)); g.fillRect (x1 - 1, wT, 1.0f, wB - wT);
     }
 
@@ -1046,7 +1134,7 @@ private:
         if (s < 0)
         {
             g.setColour (col::mut); g.setFont (font (11));
-            g.drawText (fromUtf8 ("Ajoute EQ à la chaîne pour régler la courbe ici"), plotArea().withHeight (20).translated (0, 8).toNearestInt(), juce::Justification::centred);
+            g.drawText (tr ("Add an EQ to the chain to edit the curve here", "Ajoute EQ à la chaîne pour régler la courbe ici", "Añade un EQ a la cadena para ajustar la curva aquí"), plotArea().withHeight (20).translated (0, 8).toNearestInt(), juce::Justification::centred);
             return;
         }
         const auto eq = ed.processor.slot (s).eq;
@@ -1076,7 +1164,7 @@ private:
             g.setColour (act ? juce::Colour (0xff111111) : band.on ? juce::Colours::white : col::dim); g.setFont (font (9, true));
             g.drawText (juce::String (number), juce::Rectangle<float> (p.x - r, p.y - r, 2 * r, 2 * r), juce::Justification::centred);
         }
-        if (resState == 1) { g.setColour (col::txt); g.setFont (font (11)); g.drawText (fromUtf8 ("Écoute de la voix…"), plotArea().withHeight (20).translated (0, 8).toNearestInt(), juce::Justification::centred); }
+        if (resState == 1) { g.setColour (col::txt); g.setFont (font (11)); g.drawText (tr ("Listening to the voice…", "Écoute de la voix…", "Escuchando la voz…"), plotArea().withHeight (20).translated (0, 8).toNearestInt(), juce::Justification::centred); }
         if (resState == 2)
             for (size_t i = 0; i < resonances.size(); ++i)
             {
@@ -1090,13 +1178,14 @@ private:
         {
             const auto& b = eq.bands[(size_t) t];
             static const char* names[] { "Cloche", "Plateau grave", "Plateau aigu", "Coupe-bas", "Coupe-haut", "Coupe-bande" };
-            juce::String text = fromUtf8 (names[(int) b.type]) + fromUtf8 (" · ") + formatValue (b.freq, "Hz");
+            juce::String text = tx (names[(int) b.type]) + fromUtf8 (" · ") + formatValue (b.freq, "Hz");
             if (swelleq::hasGain (b.type)) text << fromUtf8 (" · ") << formatValue (b.gain, "dB");
             text << fromUtf8 (" · Q ") << formatValue (b.q, "q");
             tooltip (g, nodePos (b), text);
         }
         else if (hoverRes >= 0 && hoverRes < (int) resonances.size())
-            tooltip (g, resPos (resonances[(size_t) hoverRes]), fromUtf8 ("Résonance ") + formatValue (resonances[(size_t) hoverRes].hz, "Hz") + fromUtf8 (" · clic pour l'atténuer"));
+            tooltip (g, resPos (resonances[(size_t) hoverRes]), tr ("Resonance ", "Résonance ", "Resonancia ") + formatValue (resonances[(size_t) hoverRes].hz, "Hz")
+                                                                + tr (" · click to reduce it", " · clic pour l'atténuer", " · clic para atenuarla"));
     }
 
     void tooltip (juce::Graphics& g, juce::Point<float> at, const juce::String& text)
@@ -1122,7 +1211,7 @@ private:
 
         // Three compression bands and their live reduction.
         const float splits[] { 20, vm::crossoverLow, vm::crossoverHigh, 20000 };
-        const juce::String labels[] { "Corps", fromUtf8 ("Présence"), "Air" };
+        const juce::String labels[] { tx ("Corps"), tx ("Présence"), tx ("Air") };
         for (int b = 0; b < 3; ++b)
         {
             const float xa = hzToX (splits[b]), xb = hzToX (splits[b + 1]), cx = (xa + xb) / 2;
@@ -1175,7 +1264,9 @@ private:
         else if (focus == 1)
         {
             g.setColour (col::txt); g.setFont (font (11));
-            g.drawText (fromUtf8 ("Anti-résonance agit sur les résonances trouvées par « Adapter à ma voix » : lance l'analyse d'abord"),
+            g.drawText (tr ("Anti-resonance works on the resonances found by “Fit to my voice”: run the analysis first",
+                            "Anti-résonance agit sur les résonances trouvées par « Adapter à ma voix » : lance l'analyse d'abord",
+                            "Antirresonancia actúa sobre las resonancias halladas por «Adaptar a mi voz»: lanza el análisis primero"),
                         juce::Rectangle<float> (left(), gainToY (-9) - 8, right() - left(), 16), juce::Justification::centred);
         }
         // De-esser on the air band.
@@ -1192,8 +1283,13 @@ private:
     {
         juce::StringArray names;
         juce::Array<juce::Colour> colours;
-        if (spectrum) { names = { "Avant", fromUtf8 ("Après"), matchShown() ? "Courbe Match" : "Courbe EQ" }; colours = { juce::Colour (0xff5b6170), col::acc, juce::Colours::white }; }
-        else { names = { fromUtf8 ("Entrée"), "Sortie", fromUtf8 ("Réduction") }; colours = { juce::Colour (0xff5b6170), col::acc, col::txt }; }
+        if (spectrum)
+        {
+            names = { tr ("Before", "Avant", "Antes"), tr ("After", "Après", "Después"),
+                      matchShown() ? tr ("Match curve", "Courbe Match", "Curva Match") : tr ("EQ curve", "Courbe EQ", "Curva EQ") };
+            colours = { juce::Colour (0xff5b6170), col::acc, juce::Colours::white };
+        }
+        else { names = { tx ("Entrée"), tx ("Sortie"), tx ("Réduction") }; colours = { juce::Colour (0xff5b6170), col::acc, col::txt }; }
         float x = (float) getWidth() - 20;
         g.setFont (font (11));
         for (int i = names.size(); --i >= 0;)
@@ -1226,12 +1322,12 @@ private:
         g.setColour (juce::Colour (0xf21a1d24)); g.fillRoundedRectangle (r, 10);
         g.setColour (col::line2); g.drawRoundedRectangle (r, 10, 1);
         g.setColour (col::txt); g.setFont (font (14, true));
-        g.drawText (fromUtf8 ("Chaîne adaptée à ta voix"), r.reduced (16, 0).withY (r.getY() + 14).withHeight (18).toNearestInt(), juce::Justification::centredLeft);
+        g.drawText (tr ("Chain fitted to your voice", "Chaîne adaptée à ta voix", "Cadena adaptada a tu voz"), r.reduced (16, 0).withY (r.getY() + 14).withHeight (18).toNearestInt(), juce::Justification::centredLeft);
         g.setColour (col::mut); g.setFont (font (12));
-        g.drawText ("Voix " + ed.processor.lastAdaptSummary().toLowerCase(), r.reduced (16, 0).withY (r.getY() + 36).withHeight (16).toNearestInt(), juce::Justification::centredLeft, true);
+        g.drawText (tr ("Voice: ", "Voix ", "Voz ") + ed.processor.lastAdaptSummary().toLowerCase(), r.reduced (16, 0).withY (r.getY() + 36).withHeight (16).toNearestInt(), juce::Justification::centredLeft, true);
         const auto& ch = ed.processor.lastAdaptChanges();
         float y = r.getY() + 62;
-        if (ch.size() == 0) { g.drawText (fromUtf8 ("Aucun module à adapter dans cette chaîne"), (int) r.getX() + 16, (int) y, (int) r.getWidth() - 32, 20, juce::Justification::centredLeft); }
+        if (ch.size() == 0) { g.drawText (tr ("No module to adapt in this chain", "Aucun module à adapter dans cette chaîne", "Ningún módulo que adaptar en esta cadena"), (int) r.getX() + 16, (int) y, (int) r.getWidth() - 32, 20, juce::Justification::centredLeft); }
         for (int i = 0; i < ch.size(); ++i, y += 24)
         {
             g.setColour (col::line); g.drawHorizontalLine ((int) y, r.getX() + 16, r.getRight() - 16);
@@ -1244,7 +1340,8 @@ private:
 
     ChainEditor& ed;
     Segmented view, voice;
-    FlatButton adapt { fromUtf8 ("Adapter à ma voix") }, keep { "Garder", 1 }, cancel { "Annuler" };
+    FlatButton adapt { tr ("Fit to my voice", "Adapter à ma voix", "Adaptar a mi voz") }, keep { tr ("Keep", "Garder", "Conservar"), 1 },
+               cancel { tr ("Undo", "Annuler", "Deshacer") };
     juce::dsp::FFT fft;
     juce::dsp::WindowingFunction<float> window;
     std::array<float, columns> inHist {}, outHist {}, grHist {};
@@ -1264,7 +1361,7 @@ public:
 class ModulePanel final : public juce::Component
 {
 public:
-    explicit ModulePanel (ChainEditor& e) : ed (e), cmp ({ "Avant", fromUtf8 ("Après") })
+    explicit ModulePanel (ChainEditor& e) : ed (e), cmp (tr ({ { "Before", "Avant", "Antes" }, { "After", "Après", "Después" } }))
     {
         for (auto* b : { &prev, &next }) { addAndMakeVisible (*b); b->style = 4; }
         prev.onClick = [this] { stepPreset (-1); };
@@ -1290,7 +1387,7 @@ public:
         }
         addChildComponent (type); addChildComponent (slope);
         static const char* typeNames[] { "Cloche", "Plateau grave", "Plateau aigu", "Coupe-bas", "Coupe-haut", "Coupe-bande" };
-        for (int i = 0; i < swelleq::numBandTypes; ++i) type.addItem (fromUtf8 (typeNames[i]), i + 1);
+        for (int i = 0; i < swelleq::numBandTypes; ++i) type.addItem (tx (typeNames[i]), i + 1);
         for (int i = 0; i < 4; ++i) slope.addItem (juce::String (12 * (i + 1)) + " dB/oct", i + 1);
         type.onChange = [this] { editBand ([this] (swelleq::BandSettings& b) { b.type = (swelleq::BandType) (type.getSelectedId() - 1); if (swelleq::isCut (b.type)) { b.gain = 0; b.q = (float) swelleq::butterworthQ; } if (b.type == swelleq::BandType::notch) b.q = std::max (b.q, 4.0f); }); };
         slope.onChange = [this] { editBand ([this] (swelleq::BandSettings& b) { b.slope = slope.getSelectedId() - 1; }); };
@@ -1327,7 +1424,7 @@ public:
         juce::PopupMenu m;
         const auto names = ed.isSend() ? chain::sendInfo ((chain::Send) ed.sendIndex()).presets : chain::info (ed.processor.slot (ed.selected).type).presets;
         const int current = ed.isSend() ? ed.processor.send (ed.sendIndex()).preset : ed.processor.slot (ed.selected).preset;
-        for (size_t i = 0; i < names.size(); ++i) m.addItem ((int) i + 1, fromUtf8 (names[i].c_str()), true, (int) i == current);
+        for (size_t i = 0; i < names.size(); ++i) m.addItem ((int) i + 1, tx (names[i].c_str()), true, (int) i == current);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetName), [this] (int r)
         {
             if (r <= 0) return;
@@ -1348,7 +1445,7 @@ public:
         if (empty) { startPreset.setVisible (true); startModule.setVisible (true); resized(); repaint(); return; }
         for (auto* c : { (juce::Component*) &prev, (juce::Component*) &next, (juce::Component*) &presetName, (juce::Component*) &cmp }) c->setVisible (true);
         solo.setVisible (! send); remove.setVisible (! send);
-        cmp.options = send ? juce::StringArray { "Off", "On" } : juce::StringArray { "Avant", fromUtf8 ("Après") };
+        cmp.options = send ? juce::StringArray { "Off", "On" } : tr ({ { "Before", "Avant", "Antes" }, { "After", "Après", "Después" } });
         cmp.repaint();
 
         if (isEq) { buildEq (st); resized(); refresh(); repaint(); return; }
@@ -1446,7 +1543,7 @@ public:
             for (auto* k : knobs) k->setValueQuiet (st.knobs[(size_t) k->getComponentID().getIntValue()]);
             for (auto* t : toggles) { const bool on = st.knobs[(size_t) t->getComponentID().getIntValue()] > 0.5f; if (on != t->on) { t->on = on; t->repaint(); } }
             cmp.setIndexQuiet (st.on ? 1 : 0);
-            presetText = fromUtf8 (chain::sendInfo ((chain::Send) ed.sendIndex()).presets[(size_t) juce::jlimit (0, 5, st.preset)].c_str());
+            presetText = tx (chain::sendInfo ((chain::Send) ed.sendIndex()).presets[(size_t) juce::jlimit (0, 5, st.preset)].c_str());
         }
         else
         {
@@ -1471,7 +1568,7 @@ public:
                     type.setSelectedId ((int) b.type + 1, juce::dontSendNotification);
                     slope.setSelectedId (b.slope + 1, juce::dontSendNotification);
                     slope.setEnabled (swelleq::isCut (b.type));
-                    bandOn.setButtonText (b.on ? juce::String ("Bande active") : fromUtf8 ("Bande coupée"));
+                    bandOn.setButtonText (b.on ? tr ("Band on", "Bande active", "Banda activa") : tr ("Band off", "Bande coupée", "Banda apagada"));
                     if (knobs.size() >= 4) { knobs[0]->setValueQuiet (b.freq); knobs[1]->setValueQuiet (b.gain); knobs[2]->setValueQuiet (b.q); }
                 }
                 knobs.getLast()->setValueQuiet (st.knobs[0]);
@@ -1484,7 +1581,7 @@ public:
             }
             cmp.setIndexQuiet (st.on ? 1 : 0);
             solo.lit = ed.processor.soloSlot() == ed.selected; solo.repaint();
-            presetText = inf.presets.empty() ? juce::String() : fromUtf8 (inf.presets[(size_t) juce::jlimit (0, (int) inf.presets.size() - 1, st.preset)].c_str());
+            presetText = inf.presets.empty() ? juce::String() : tx (inf.presets[(size_t) juce::jlimit (0, (int) inf.presets.size() - 1, st.preset)].c_str());
         }
         presetName.setButtonText (presetText);
         updateResonanceButtons();
@@ -1542,9 +1639,11 @@ public:
         if (empty)
         {
             g.setColour (col::txt); g.setFont (font (17, true));
-            g.drawText (fromUtf8 ("Ta chaîne est vide"), 0, getHeight() / 2 - 56, getWidth(), 22, juce::Justification::centred);
+            g.drawText (tr ("Your chain is empty", "Ta chaîne est vide", "Tu cadena está vacía"), 0, getHeight() / 2 - 56, getWidth(), 22, juce::Justification::centred);
             g.setColour (col::mut); g.setFont (font (13));
-            g.drawText (fromUtf8 ("Pars d'un preset pensé pour ta voix, ou construis ta chaîne module par module."), 0, getHeight() / 2 - 28, getWidth(), 18, juce::Justification::centred);
+            g.drawText (tr ("Start from a preset made for your voice, or build your chain module by module.",
+                            "Pars d'un preset pensé pour ta voix, ou construis ta chaîne module par module.",
+                            "Parte de un preset pensado para tu voz o construye tu cadena módulo a módulo."), 0, getHeight() / 2 - 28, getWidth(), 18, juce::Justification::centred);
             return;
         }
         auto box = juce::Rectangle<float> (24, 16, 32, 32);
@@ -1552,8 +1651,8 @@ public:
         g.setColour (col::line2); g.drawRoundedRectangle (box, 8, 1);
         drawIcon (g, iconFor (ed, ed.selected), box.reduced (7), juce::Colour (0xffcfd2d8));
         juce::String name, role;
-        if (ed.isSend()) { const auto& s = chain::sendInfo ((chain::Send) ed.sendIndex()); name = fromUtf8 (s.name); role = fromUtf8 (s.role); }
-        else { const auto& i = chain::info (ed.processor.slot (ed.selected).type); name = fromUtf8 (i.name); role = fromUtf8 (i.role); }
+        if (ed.isSend()) { const auto& s = chain::sendInfo ((chain::Send) ed.sendIndex()); name = tx (s.name); role = tx (s.role); }
+        else { const auto& i = chain::info (ed.processor.slot (ed.selected).type); name = tx (i.name); role = tx (i.role); }
         g.setColour (col::txt); g.setFont (font (17, true));
         const float nw = juce::GlyphArrangement::getStringWidth (font (17, true), name);
         g.drawText (name, 68, 16, (int) nw + 4, 32, juce::Justification::centredLeft);
@@ -1571,9 +1670,9 @@ public:
                 g.setColour (col::line2); g.fillPath (dashed);
                 drawIcon (g, (int) chain::Type::eq, juce::Rectangle<float> (box.getCentreX() - 11, box.getY() + 26, 22, 22), col::dim);
                 g.setColour (col::txt); g.setFont (font (13, true));
-                g.drawText ("Aucune bande", box.withY (box.getY() + 58).withHeight (18), juce::Justification::centred);
+                g.drawText (tr ("No bands", "Aucune bande", "Ninguna banda"), box.withY (box.getY() + 58).withHeight (18), juce::Justification::centred);
                 g.setColour (col::mut); g.setFont (font (12));
-                g.drawText (fromUtf8 ("Double-clic sur la courbe pour en ajouter une"), box.withY (box.getY() + 80).withHeight (16), juce::Justification::centred);
+                g.drawText (tr ("Double-click the curve to add one", "Double-clic sur la courbe pour en ajouter une", "Doble clic en la curva para añadir una"), box.withY (box.getY() + 80).withHeight (16), juce::Justification::centred);
             }
             g.setColour (col::mut); g.setFont (font (11));
             g.drawFittedText (resHintText, resHint, juce::Justification::topLeft, 3);
@@ -1584,9 +1683,10 @@ public:
     juce::OwnedArray<Knob> knobs;
     juce::OwnedArray<Toggle> toggles;
     juce::OwnedArray<FlatButton> chips;
-    FlatButton prev { fromUtf8 ("‹") }, next { fromUtf8 ("›") }, presetName { "" }, solo { "Solo", 2 }, remove { "Retirer" };
-    FlatButton startPreset { "Choisir un preset", 1 }, startModule { "Ajouter un module" };
-    FlatButton bandOn { "Bande active" }, bandDelete { "Supprimer" }, resSearch { fromUtf8 ("Chercher les résonances") }, resFix { "", 1 };
+    FlatButton prev { fromUtf8 ("‹") }, next { fromUtf8 ("›") }, presetName { "" }, solo { "Solo", 2 }, remove { tr ("Remove", "Retirer", "Quitar") };
+    FlatButton startPreset { tr ("Choose a preset", "Choisir un preset", "Elegir un preset"), 1 }, startModule { tr ("Add a module", "Ajouter un module", "Añadir un módulo") };
+    FlatButton bandOn { tr ("Band on", "Bande active", "Banda activa") }, bandDelete { tr ("Delete", "Supprimer", "Eliminar") },
+               resSearch { tr ("Find resonances", "Chercher les résonances", "Buscar resonancias") }, resFix { "", 1 };
     juce::ComboBox type, slope;
     Segmented cmp;
     juce::String presetText, resHintText;
@@ -1606,7 +1706,7 @@ public:
         const P params[] { { "Entrée", ids::input, -12, 12, 0, "dB" }, { "Mix", ids::mix, 0, 100, 100, "%" }, { "Gain", ids::output, -12, 12, 0, "dB" } };
         for (const auto& p : params)
         {
-            auto* k = knobs.add (new Knob (fromUtf8 (p.label), p.mn, p.mx, p.def, p.unit));
+            auto* k = knobs.add (new Knob (fromUtf8 (p.label), p.mn, p.mx, p.def, p.unit));   // label: French key, shown translated
             k->dial = 56;
             k->setTooltip (helpFor ({}, k->label));
             const auto id = p.id;
@@ -1653,14 +1753,15 @@ public:
         bar (58, grM / 12.0f, true);
         bar (86, norm (outM), false); bar (96, norm (outM * 0.97f), false);
         g.setColour (col::mut); g.setFont (font (10));
-        g.drawText (fromUtf8 ("Entrée"), 2, 122, 48, 12, juce::Justification::centred);
-        g.drawText (fromUtf8 ("Réd."), 42, 122, 40, 12, juce::Justification::centred);
-        g.drawText ("Sortie", 76, 122, 48, 12, juce::Justification::centred);
+        g.drawText (tx ("Entrée"), 2, 122, 48, 12, juce::Justification::centred);
+        g.drawText (tr ("GR", "Réd.", "Red."), 42, 122, 40, 12, juce::Justification::centred);
+        g.drawText (tx ("Sortie"), 76, 122, 48, 12, juce::Justification::centred);
         if (auto* s = ed.scopeView)
         {
             juce::ignoreUnused (s);
         }
-        const juce::String labels[] { fromUtf8 ("Crête"), "LUFS court", fromUtf8 ("Réduction"), "Dynamique" };
+        const juce::String labels[] { tr ("Peak", "Crête", "Pico"), tr ("LUFS short", "LUFS court", "LUFS corto"), tx ("Réduction"),
+                                      tr ("Dynamics", "Dynamique", "Dinámica") };
         for (int i = 0; i < 4; ++i)
         {
             g.setColour (col::mut); g.setFont (font (11));
@@ -1674,7 +1775,7 @@ public:
         g.setColour (on ? col::acc : col::line2); g.fillRoundedRectangle (sw, 9);
         g.setColour (juce::Colours::white); g.fillEllipse (on ? sw.getRight() - 15 : sw.getX() + 3, sw.getY() + 3, 12, 12);
         g.setColour (col::txt); g.setFont (font (12));
-        g.drawText ("Volume auto", 64, (int) sw.getY() - 2, 100, 22, juce::Justification::centredLeft);
+        g.drawText (tr ("Auto volume", "Volume auto", "Volumen auto"), 64, (int) sw.getY() - 2, 100, 22, juce::Justification::centredLeft);
         g.setFont (font (12, true));
         g.drawText (on ? formatValue (ed.processor.autoGainDb(), "dB") : juce::String ("Off"), getWidth() - 120, (int) sw.getY() - 2, 100, 22, juce::Justification::centredRight);
     }
@@ -1713,7 +1814,7 @@ public:
     explicit PresetBrowser (ChainEditor& e) : Overlay (e)
     {
         addAndMakeVisible (search);
-        search.setTextToShowWhenEmpty ("Chercher un preset", col::dim);
+        search.setTextToShowWhenEmpty (tr ("Search presets", "Chercher un preset", "Buscar un preset"), col::dim);
         search.setFont (font (13));
         search.onTextChange = [this] { scroll = 0; repaint(); };
         addAndMakeVisible (newChain); addAndMakeVisible (save);
@@ -1727,6 +1828,7 @@ public:
         newChain.setBounds (panelArea.getX() + 10, panelArea.getBottom() - 42, 150, 30);
         save.setBounds (panelArea.getX() + 10, panelArea.getBottom() - 76, 150, 30);
     }
+    /** The categories, as keys (French): shown with tx(). */
     juce::StringArray categories() const
     {
         juce::StringArray c { "Tous" };
@@ -1746,7 +1848,7 @@ public:
                 const auto& p = chain::chainPresets()[i];
                 const auto style = fromUtf8 (p.style), name = fromUtf8 (p.name);
                 if (category != "Tous" && category != style) continue;
-                if (q.isNotEmpty() && ! (name + " " + style).toLowerCase().contains (q)) continue;
+                if (q.isNotEmpty() && ! (tx (name) + " " + tx (style) + " " + name + " " + style).toLowerCase().contains (q)) continue;
                 juce::StringArray mods;
                 for (const auto& s : p.steps) mods.add (fromUtf8 (chain::info (s.type).shortName));
                 list.push_back ({ name, mods.joinIntoString (fromUtf8 (" · ")), (int) i, -1 });
@@ -1756,7 +1858,7 @@ public:
             {
                 const auto name = ed.library.chain (i).getProperty ("name").toString();
                 if (q.isNotEmpty() && ! name.toLowerCase().contains (q)) continue;
-                list.push_back ({ name, fromUtf8 ("Ma chaîne"), -1, i });
+                list.push_back ({ name, tr ("My chain", "Ma chaîne", "Mi cadena"), -1, i });
             }
         return list;
     }
@@ -1771,7 +1873,7 @@ public:
             auto c = juce::Rectangle<int> (r.getX() + 8, r.getY() + 8 + i * 30, 144, 28);
             if (cats[i] == category) { g.setColour (juce::Colours::white.withAlpha (0.05f)); g.fillRoundedRectangle (c.toFloat(), 6); }
             g.setColour (cats[i] == category ? col::txt : col::mut); g.setFont (font (12));
-            g.drawText (cats[i], c.reduced (10, 0), juce::Justification::centredLeft);
+            g.drawText (tx (cats[i]), c.reduced (10, 0), juce::Justification::centredLeft);
         }
         const auto list = items();
         const int x = r.getX() + 166, w = r.getWidth() - 176;
@@ -1786,11 +1888,11 @@ public:
             const bool current = list[i].preset >= 0 && list[i].preset == ed.processor.currentChainIndex() && ed.processor.chainName() == list[i].name;
             if (row.contains (mouse)) { g.setColour (juce::Colours::white.withAlpha (0.04f)); g.fillRoundedRectangle (row.toFloat(), 6); }
             g.setColour (current ? col::acc : col::txt); g.setFont (font (13));
-            g.drawText (list[i].name, row.reduced (10, 0), juce::Justification::centredLeft);
+            g.drawText (list[i].preset >= 0 ? tx (list[i].name) : list[i].name, row.reduced (10, 0), juce::Justification::centredLeft);
             g.setColour (col::dim); g.setFont (font (11));
             g.drawText (list[i].detail, row.reduced (10, 0), juce::Justification::centredRight);
         }
-        if (list.empty()) { g.setColour (col::mut); g.setFont (font (12)); g.drawText ("Aucun preset", x + 10, r.getY() + 54, w, 20, juce::Justification::centredLeft); }
+        if (list.empty()) { g.setColour (col::mut); g.setFont (font (12)); g.drawText (tr ("No presets", "Aucun preset", "Ningún preset"), x + 10, r.getY() + 54, w, 20, juce::Justification::centredLeft); }
     }
     void mouseMove (const juce::MouseEvent& e) override { mouse = e.getPosition(); repaint (panelArea); }
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
@@ -1821,10 +1923,11 @@ public:
     }
     void saveChain()
     {
-        auto* w = new juce::AlertWindow (fromUtf8 ("Enregistrer la chaîne"), fromUtf8 ("Nom de ta chaîne :"), juce::MessageBoxIconType::NoIcon);
-        w->addTextEditor ("name", ed.processor.chainName());
-        w->addButton ("Enregistrer", 1, juce::KeyPress (juce::KeyPress::returnKey));
-        w->addButton ("Annuler", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        auto* w = new juce::AlertWindow (tr ("Save chain", "Enregistrer la chaîne", "Guardar la cadena"),
+                                         tr ("Name of your chain:", "Nom de ta chaîne :", "Nombre de tu cadena:"), juce::MessageBoxIconType::NoIcon);
+        w->addTextEditor ("name", ed.processor.isUserChain() ? ed.processor.chainName() : tx (ed.processor.chainName()));
+        w->addButton (tr ("Save", "Enregistrer", "Guardar"), 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton (tr ("Cancel", "Annuler", "Cancelar"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
         juce::Component::SafePointer<PresetBrowser> safe (this);
         w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w] (int r)
         {
@@ -1844,7 +1947,7 @@ public:
     float wheel = 0;
 private:
     juce::TextEditor search;
-    FlatButton newChain { fromUtf8 ("Nouvelle chaîne") }, save { fromUtf8 ("Enregistrer la chaîne") };
+    FlatButton newChain { tx ("Nouvelle chaîne") }, save { tr ("Save chain", "Enregistrer la chaîne", "Guardar la cadena") };
     juce::Point<int> mouse;
 };
 
@@ -1880,7 +1983,7 @@ public:
         for (const auto& [name, c, y] : headers)
         {
             g.setColour (col::dim); g.setFont (font (11, true));
-            g.drawText (name, panelArea.getX() + 18 + c * (panelArea.getWidth() / 2), panelArea.getY() + y, 200, 18, juce::Justification::centredLeft);
+            g.drawText (tx (name), panelArea.getX() + 18 + c * (panelArea.getWidth() / 2), panelArea.getY() + y, 200, 18, juce::Justification::centredLeft);
         }
         for (const auto& r : rows)
         {
@@ -1893,9 +1996,9 @@ public:
             drawIcon (g, t, box.reduced (6), juce::Colour (0xffcfd2d8));
             const auto& inf = chain::info ((chain::Type) t);
             g.setColour (col::txt); g.setFont (font (13, true));
-            g.drawText (fromUtf8 (inf.name), row.withTrimmedLeft (46).withHeight (24).translated (0, 3), juce::Justification::centredLeft);
+            g.drawText (tx (inf.name), row.withTrimmedLeft (46).withHeight (24).translated (0, 3), juce::Justification::centredLeft);
             g.setColour (col::mut); g.setFont (font (11));
-            g.drawText (fromUtf8 (inf.role), row.withTrimmedLeft (46).withTrimmedTop (22).withHeight (16), juce::Justification::centredLeft, true);
+            g.drawText (tx (inf.role), row.withTrimmedLeft (46).withTrimmedTop (22).withHeight (16), juce::Justification::centredLeft, true);
         }
     }
     void mouseMove (const juce::MouseEvent& e) override { mouse = e.getPosition(); repaint (panelArea); }
@@ -1916,7 +2019,7 @@ public:
     }
 private:
     int slot;
-    std::vector<std::tuple<juce::String, int, int>> headers;
+    std::vector<std::tuple<juce::String, int, int>> headers;   // group key (French, as in Modules.h), column, y
     std::vector<std::tuple<int, int, int>> rows;   // type, column, y
     juce::Point<int> mouse;
 };
@@ -1948,12 +2051,20 @@ void ModulePanel::updateResonanceButtons()
     auto* s = ed.scopeView;
     const int n = s != nullptr && s->resState == 2 ? (int) s->resonances.size() : 0;
     const int state = s != nullptr ? s->resState : 0;
-    resSearch.setButtonText (state == 1 ? fromUtf8 ("Écoute de la voix…") : fromUtf8 ("Chercher les résonances"));
+    resSearch.setButtonText (state == 1 ? tr ("Listening to the voice…", "Écoute de la voix…", "Escuchando la voz…")
+                                        : tr ("Find resonances", "Chercher les résonances", "Buscar resonancias"));
     resFix.setVisible (n > 0);
-    resFix.setButtonText (fromUtf8 ("Atténuer les ") + juce::String (n));
-    const auto text = state == 2 ? (n > 0 ? juce::String (n) + fromUtf8 (n > 1 ? " résonances repérées : clique un point orange pour l'atténuer." : " résonance repérée : clique le point orange pour l'atténuer.")
-                                          : fromUtf8 ("Résonances atténuées."))
-                                 : fromUtf8 ("Repère les fréquences qui sonnent dur ou nasillard dans la voix.");
+    resFix.setButtonText (tr ("Reduce all ", "Atténuer les ", "Atenuar las ") + juce::String (n));
+    const auto found = n > 1 ? tr (" resonances found: click an orange dot to reduce it.",
+                                   " résonances repérées : clique un point orange pour l'atténuer.",
+                                   " resonancias detectadas: haz clic en un punto naranja para atenuarla.")
+                             : tr (" resonance found: click the orange dot to reduce it.",
+                                   " résonance repérée : clique le point orange pour l'atténuer.",
+                                   " resonancia detectada: haz clic en el punto naranja para atenuarla.");
+    const auto text = state == 2 ? (n > 0 ? juce::String (n) + found : tr ("Resonances reduced.", "Résonances atténuées.", "Resonancias atenuadas."))
+                                 : tr ("Finds the frequencies that sound harsh or nasal in the voice.",
+                                       "Repère les fréquences qui sonnent dur ou nasillard dans la voix.",
+                                       "Detecta las frecuencias que suenan duras o nasales en la voz.");
     if (text != resHintText) { resHintText = text; repaint (resHint); }
 }
 } // namespace ui
@@ -2021,12 +2132,13 @@ void ChainEditor::paint (juce::Graphics& g)
         juce::Graphics::ScopedSaveState s (g);
         g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi, (float) sepX, 434));
         g.setColour (ui::col::dim); g.setFont (ui::font (10));
-        g.drawText ("Envois", sepX - 30, 428, 60, 12, juce::Justification::centred);
+        g.drawText (ui::tr ("Sends", "Envois", "Envíos"), sepX - 30, 428, 60, 12, juce::Justification::centred);
     }
     g.setColour (ui::col::dim); g.setFont (ui::font (11));
-    g.drawText (juce::String::fromUTF8 ("Swell-audio · Chain 0.3"), 20, 774, 400, 26, juce::Justification::centredLeft);
+    g.drawText (juce::String::fromUTF8 ("Swell-audio · Chain 0.4"), 20, 774, 400, 26, juce::Justification::centredLeft);
     const double ms = processor.latencySamples() * 1000.0 / std::max (8000.0, processor.currentRate());
-    g.drawText (juce::String::fromUTF8 ("Latence ") + juce::String (ms, 1).replace (".", ",") + juce::String::fromUTF8 (" ms · sortie protégée à -1 dB"),
+    g.drawText (ui::tr ("Latency ", "Latence ", "Latencia ") + chain::decimal (juce::String (ms, 1))
+                    + ui::tr (" ms · output protected at -1 dB", " ms · sortie protégée à -1 dB", " ms · salida protegida a -1 dB"),
                 getWidth() - 420, 774, 400, 26, juce::Justification::centredRight);
 }
 
@@ -2175,9 +2287,9 @@ void ChainEditor::timerCallback()
     scope->update (gr, match);
     output->meters (in, out, gr);
     output->readouts[0] = scope->peakDb > -100 ? ui::formatValue (scope->peakDb, "dB") : juce::String ("-");
-    output->readouts[1] = scope->lufs > -100 ? juce::String (scope->lufs, 1).replace (".", ",") : juce::String ("-");
+    output->readouts[1] = scope->lufs > -100 ? chain::decimal (juce::String (scope->lufs, 1)) : juce::String ("-");
     output->readouts[2] = ui::formatValue (-scope->reductionDb, "dB");
-    output->readouts[3] = juce::String (scope->dynamics, 1).replace (".", ",") + " dB";
+    output->readouts[3] = chain::decimal (juce::String (scope->dynamics, 1)) + " dB";
     refreshAll();
 }
 

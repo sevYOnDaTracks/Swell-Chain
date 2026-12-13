@@ -29,7 +29,7 @@ juce_add_plugin(SwellChain
   NEEDS_MIDI_INPUT FALSE
   NEEDS_MIDI_OUTPUT FALSE
   MICROPHONE_PERMISSION_ENABLED TRUE
-  MICROPHONE_PERMISSION_TEXT "Swell Chain traite ta voix et l'analyse."
+  MICROPHONE_PERMISSION_TEXT "Swell Chain processes and analyses your voice."
   COPY_PLUGIN_AFTER_BUILD FALSE)
 juce_add_binary_data(ChainAssets SOURCES swell-mark.png)
 target_sources(SwellChain PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/Licence/SwellLicence.cpp

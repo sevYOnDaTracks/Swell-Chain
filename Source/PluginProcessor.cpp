@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "ResizableEditor.h"
+#include "ChainText.h"
 
 namespace
 {
@@ -61,7 +62,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ChainProcessor::layout()
     using namespace juce;
     AudioProcessorValueTreeState::ParameterLayout l;
     StringArray types;
-    for (int t = 0; t < chain::typeCount; ++t) types.add (String::fromUTF8 (chain::info ((chain::Type) t).name));
+    for (int t = 0; t < chain::typeCount; ++t) types.add (chain::tx (chain::info ((chain::Type) t).name));
     for (int s = 0; s < chain::slotCount; ++s)
     {
         const String n = "Slot " + String (s + 1) + " ";
@@ -82,15 +83,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout ChainProcessor::layout()
                                                           NormalisableRange<float> (0, 1), 0.3f));
     }
     StringArray voices;
-    for (const auto& v : vm::voiceTypes()) voices.add (String::fromUTF8 (v.name));
-    StringArray solos { "Aucun" };
+    for (const auto& v : vm::voiceTypes()) voices.add (chain::tx (v.name));
+    StringArray solos { chain::tx ("Aucun") };
     for (int s = 0; s < chain::slotCount; ++s) solos.add (String (s + 1));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { ids::input, 1 }, String::fromUTF8 ("Entrée"), NormalisableRange<float> (-12, 12, 0.5f), 0.0f));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { ids::mix, 1 }, "Mix", NormalisableRange<float> (0, 100, 1), 100.0f));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { ids::output, 1 }, "Gain", NormalisableRange<float> (-12, 12, 0.1f), 0.0f));
-    l.add (std::make_unique<AudioParameterBool> (ParameterID { ids::autoGain, 1 }, "Volume auto", true));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { ids::input, 1 }, chain::tx ("Entrée"), NormalisableRange<float> (-12, 12, 0.5f), 0.0f));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { ids::mix, 1 }, swell::tr ("Mix", "Mix", "Mezcla"), NormalisableRange<float> (0, 100, 1), 100.0f));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { ids::output, 1 }, swell::tr ("Gain", "Gain", "Ganancia"), NormalisableRange<float> (-12, 12, 0.1f), 0.0f));
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { ids::autoGain, 1 }, swell::tr ("Auto volume", "Volume auto", "Volumen auto"), true));
     l.add (std::make_unique<AudioParameterBool> (ParameterID { ids::bypass, 1 }, "Bypass", false));
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { ids::voiceType, 1 }, "Type de voix", voices, 1));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { ids::voiceType, 1 }, swell::tr ("Voice type", "Type de voix", "Tipo de voz"), voices, 1));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { ids::solo, 1 }, "Solo", solos, 0));
     return l;
 }
@@ -458,7 +459,7 @@ void ChainProcessor::loadChain (int index)
 const juce::String ChainProcessor::getProgramName (int index)
 {
     const auto& list = chain::chainPresets();
-    return juce::String::fromUTF8 (list[(size_t) juce::jlimit (0, (int) list.size() - 1, index)].name);
+    return chain::tx (list[(size_t) juce::jlimit (0, (int) list.size() - 1, index)].name);
 }
 
 void ChainProcessor::setSlotType (int s, chain::Type type)
@@ -680,8 +681,9 @@ void ChainProcessor::applyResult (const vm::AnalysisResult& r, const chain::Voic
     juce::StringArray tags;
     for (const auto& t : chain::describe (voiceStats(), suggested)) tags.add (juce::String::fromUTF8 (t.c_str()));
     tags.removeString (tags[0]);   // « Entrée … » is already in the list of changes
+    for (auto& t : tags) t = chain::tx (t);
     const auto dot = juce::String::fromUTF8 (" · ");
-    adaptSummary = juce::String::fromUTF8 (vm::voiceTypes()[(size_t) juce::jlimit (0, 2, captureVoiceType.load())].name) + (tags.isEmpty() ? juce::String() : dot + tags.joinIntoString (dot));
+    adaptSummary = chain::tx (vm::voiceTypes()[(size_t) juce::jlimit (0, 2, captureVoiceType.load())].name) + (tags.isEmpty() ? juce::String() : dot + tags.joinIntoString (dot));
     ++adaptSerial;
     pushUndo();
 }
@@ -701,9 +703,9 @@ void ChainProcessor::recordChange (const juce::String& what, float before, float
     {
         juce::String t = unit == "Hz" ? juce::String (juce::roundToInt (v)) : unit == "%" ? juce::String (juce::roundToInt (v)) : juce::String (v, 1);
         if (unit == "dB" && v > 0) t = "+" + t;
-        return t.replace (".", ",") + " " + unit;
+        return chain::decimal (t) + " " + unit;
     };
-    adaptChanges.set (what, f (before) + juce::String::fromUTF8 (" → ") + f (after));
+    adaptChanges.set (chain::txParts (what), f (before) + juce::String::fromUTF8 (" → ") + f (after));
 }
 
 chain::VoiceStats ChainProcessor::voiceStats() const
