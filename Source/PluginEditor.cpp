@@ -88,6 +88,7 @@ static juce::Path iconPath (int key, juce::Path* filled = nullptr)
             line ({ 6.5f, 11, 9.5f, 11 }); line ({ 6.5f, 14, 9.5f, 14 });
             break;
         case (int) chain::Type::mod: wave (9, 4); wave (15, 4); break;
+        case (int) chain::Type::gate: line ({ 3, 17, 7, 17, 7, 7, 17, 7, 17, 17, 21, 17 }); line ({ 3, 21, 21, 21 }); break;
         case iconSpace:
             p.addEllipse (4.4f, 10.4f, 3.2f, 3.2f);
             for (float r : { 5.0f, 8.5f, 12.0f }) p.addCentredArc (6, 12, r, r, 0, 0.25f * pi, 0.75f * pi, true);
@@ -141,6 +142,10 @@ static juce::String helpFor (const juce::String& module, const juce::String& lab
         { "Color/Brillance", "Effet plus sombre ou plus brillant." },
         { "Mod/Vitesse", "Vitesse du mouvement." },
         { "Mod/Profondeur", "Ampleur du mouvement." },
+        { "Gate/Seuil", "Niveau sous lequel le gate se ferme. Monte-le si le bruit passe encore, baisse-le s'il coupe des fins de mots." },
+        { "Gate/Réduction", "De combien le bruit baisse quand tu ne chantes pas. -60 dB = silence total, -12 dB = discret." },
+        { "Gate/Maintien", "Temps pendant lequel le gate reste ouvert après ta dernière syllabe." },
+        { "Gate/Relâchement", "Vitesse de fermeture : court = coupe net, long = fondu naturel." },
         { "Space/Taille", "Taille de la pièce." },
         { "Space/Pré-délai", "Petit temps avant la reverb : la voix reste nette." },
         { "Time/Répétitions", "Nombre d'échos." },

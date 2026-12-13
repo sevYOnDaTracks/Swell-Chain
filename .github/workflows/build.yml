@@ -23,19 +23,18 @@ jobs:
         run: |
           mkdir -p package
           cd build/SwellChain_artefacts/Release
-          for bundle in "AU/Swell Chain.component" "VST3/Swell Chain.vst3" "Standalone/Swell Chain.app"; do
+          for bundle in "AU/Swell Chain.component" "VST3/Swell Chain.vst3"; do
             codesign --force --deep -s - "$bundle"
             codesign --verify --deep --strict "$bundle"
           done
           ditto -c -k --keepParent VST3 ../../../package/Swell-Chain-macOS-VST3.zip
           ditto -c -k --keepParent AU ../../../package/Swell-Chain-macOS-AU.zip
-          ditto -c -k --keepParent Standalone ../../../package/Swell-Chain-macOS-Standalone.zip
       - name: Package Windows binaries
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path package -Force
-          Compress-Archive -Path 'build/SwellChain_artefacts/Release/VST3/*.vst3', 'build/SwellChain_artefacts/Release/Standalone/*.exe' -DestinationPath 'package/Swell-Chain-Windows.zip'
+          Compress-Archive -Path 'build/SwellChain_artefacts/Release/VST3/*.vst3' -DestinationPath 'package/Swell-Chain-Windows.zip'
       - uses: actions/upload-artifact@v4
         with:
           name: Swell-Chain-${{ runner.os }}

@@ -14,8 +14,8 @@
 namespace chain
 {
 // Saved in sessions: never reorder, only append.
-enum class Type { empty = 0, match, vox, lift, eq, lead, knock, pitch, color, mod };
-constexpr int typeCount = 10;
+enum class Type { empty = 0, match, vox, lift, eq, lead, knock, pitch, color, mod, gate };
+constexpr int typeCount = 11;
 constexpr int maxKnobs = 7;
 
 struct KnobSpec
@@ -104,6 +104,13 @@ inline const std::vector<KnobPreset>& pitchPresets()
                                              { "Quinte", { 7, 0, 40 } }, { "Octave haut", { 12, 0, 45 } }, { "Chipmunk", { 12, 0, 100 } } };
     return l;
 }
+// Gate: threshold (dB), reduction when closed (dB, negative), hold (ms), release (ms).
+inline const std::vector<KnobPreset>& gatePresets()
+{
+    static const std::vector<KnobPreset> l { { "Voix", { -45, -30, 60, 120 } }, { "Home studio", { -40, -24, 80, 150 } }, { "Serré", { -36, -40, 30, 70 } },
+                                             { "Doux", { -50, -12, 100, 220 } }, { "Pièce bruyante", { -32, -36, 50, 100 } } };
+    return l;
+}
 // Color: dirt, tone, mix. mode = colour model (Tape, Warm, Fuzz, Crush, Phone, Radio, Megaphone).
 inline const std::vector<KnobPreset>& colorPresets()
 {
@@ -147,6 +154,9 @@ inline const ModuleInfo& info (Type t)
                  { { "Grain", 0, 100, 30, "%" }, { "Brillance", 0, 100, 60, "%" }, { "Mix", 0, 100, 100, "%" } }, names (colorPresets()), "Effets" };
         m[9] = { "Mod", "Mod", "Élargit et fait bouger la voix (chorus, flanger)",
                  { { "Vitesse", 0, 100, 30, "%" }, { "Profondeur", 0, 100, 45, "%" }, { "Largeur", 0, 150, 120, "%" }, { "Mix", 0, 100, 50, "%" } }, names (modPresets()), "Effets" };
+        m[10] = { "Gate", "Gate", "Coupe le bruit de fond dès que tu t'arrêtes de chanter",
+                  { { "Seuil", -70, -20, -45, "dB" }, { "Réduction", -60, 0, -30, "dB" }, { "Maintien", 0, 300, 60, "ms" }, { "Relâchement", 20, 400, 120, "ms" } },
+                  names (gatePresets()), "Corriger" };
         return m;
     }();
     return table[(size_t) juce::jlimit (0, typeCount - 1, (int) t)];
@@ -175,6 +185,7 @@ inline std::array<float, maxKnobs> presetKnobs (Type t, int preset)
         case Type::pitch: from (pitchPresets()); break;
         case Type::color: from (colorPresets()); break;
         case Type::mod:   from (modPresets()); break;
+        case Type::gate:  from (gatePresets()); break;
         default: break;
     }
     return k;
@@ -491,6 +502,58 @@ private:
     AdLib::Flange flange;
 };
 
+/**
+ * Noise gate for the voice: closes as soon as the singer stops, so the room noise, the headphones' bleed
+ * and the breaths between phrases go away. The detector listens through a high-pass filter (rumble and
+ * handling noise don't open it), opens fast, holds a moment after the last syllable, then closes over
+ * the release time. Hysteresis (opens at the threshold, closes 4 dB below) avoids chatter. No look-ahead:
+ * the chain's latency stays the same.
+ */
+class GateModule final : public Module
+{
+public:
+    void prepare (double rate, int) override
+    {
+        sr = rate;
+        hpCoef = (float) std::exp (-2.0 * juce::MathConstants<double>::pi * 100.0 / rate);
+        detAttack = coeff (0.2); detRelease = coeff (25); openCoef = coeff (0.25);
+        reset();
+    }
+    void reset() override { hpL = hpR = prevL = prevR = 0; env = 0; gain = 1; holdLeft = 0; open = true; reduction = 0; }
+    float gainReductionDb() const override { return reduction; }
+    void process (float* left, float* right, int n, const Context& c) override
+    {
+        const float threshold = c.knobs[0], rangeDb = std::min (0.0f, c.knobs[1]);
+        const int hold = (int) (c.knobs[2] * 0.001f * (float) sr);
+        const float closeCoef = coeff (std::max (5.0f, c.knobs[3]));
+        const float floorGain = juce::Decibels::decibelsToGain (rangeDb);
+        for (int i = 0; i < n; ++i)
+        {
+            // One-pole high-pass on the detector only.
+            hpL = hpCoef * (hpL + left[i] - prevL); prevL = left[i];
+            hpR = hpCoef * (hpR + right[i] - prevR); prevR = right[i];
+            const float peak = std::max (std::abs (hpL), std::abs (hpR));
+            const float a = peak > env ? detAttack : detRelease;
+            env = a * env + (1 - a) * peak;
+            const float envDb = juce::Decibels::gainToDecibels (env, -120.0f);
+            if (envDb > threshold) { open = true; holdLeft = hold; }
+            else if (envDb < threshold - 4.0f) { if (holdLeft > 0) --holdLeft; else open = false; }
+            const float target = open ? 1.0f : floorGain;
+            const float k = target > gain ? openCoef : closeCoef;
+            gain = k * gain + (1 - k) * target;
+            left[i] *= gain; right[i] *= gain;
+        }
+        reduction = -juce::Decibels::gainToDecibels (gain, -60.0f);
+    }
+private:
+    float coeff (float ms) const { return (float) std::exp (-1.0 / (ms * 0.001 * sr)); }
+    double sr = 48000;
+    float hpCoef = 0, hpL = 0, hpR = 0, prevL = 0, prevR = 0;
+    float env = 0, gain = 1, detAttack = 0, detRelease = 0, openCoef = 0, reduction = 0;
+    int holdLeft = 0;
+    bool open = true;
+};
+
 inline std::unique_ptr<Module> create (Type t)
 {
     switch (t)
@@ -504,6 +567,7 @@ inline std::unique_ptr<Module> create (Type t)
         case Type::pitch: return std::make_unique<PitchModule>();
         case Type::color: return std::make_unique<ColorModule>();
         case Type::mod:   return std::make_unique<ModModule>();
+        case Type::gate:  return std::make_unique<GateModule>();
         default: return nullptr;
     }
 }

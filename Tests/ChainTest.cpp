@@ -100,6 +100,31 @@ int main()
             check (finite (r) && level > -40 && std::abs (growth) < 3 && peak (r) < 4 && e.latency() == latency, label, level);
         }
 
+    // 2b. Gate: the voice goes through untouched, the background noise drops as soon as it stops.
+    {
+        const double rate = 48000;
+        Engine e; e.prepare (rate, 512);
+        ChainSettings c; c.autoGain = false;
+        c.slots[0].type = Type::gate;
+        c.slots[0].knobs = presetKnobs (Type::gate, 0);
+        juce::Random rnd (7);
+        std::vector<float> in ((size_t) rate * 2);
+        for (size_t i = 0; i < in.size(); ++i)
+        {
+            const float noise = (rnd.nextFloat() * 2 - 1) * 0.001f;   // about -63 dB RMS
+            const float voice = i < (size_t) rate ? 0.25f * std::sin (2 * juce::MathConstants<float>::pi * 220.0f * (float) i / (float) rate) : 0.0f;
+            in[i] = voice + noise;
+        }
+        auto r = run (e, in, c);
+        const size_t lat = (size_t) e.latency();
+        const double voiceIn = rmsDb (in, (size_t) rate / 4, (size_t) rate * 3 / 4);
+        const double voiceOut = rmsDb (r.left, (size_t) rate / 4 + lat, (size_t) rate * 3 / 4 + lat);
+        const double noiseIn = rmsDb (in, (size_t) (rate * 1.5), in.size() - lat);
+        const double noiseOut = rmsDb (r.left, (size_t) (rate * 1.5) + lat, in.size());
+        check (std::abs (voiceOut - voiceIn) < 0.5, "Gate : la voix passe sans changer de niveau (écart dB)", voiceOut - voiceIn);
+        check (noiseIn - noiseOut > 20, "Gate : le bruit baisse quand la voix s'arrête (dB)", noiseIn - noiseOut);
+    }
+
     // 3. Every chain preset: finite, bounded, no runaway, Volume auto close to the input level.
     for (const auto& p : chainPresets())
     {
