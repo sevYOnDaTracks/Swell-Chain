@@ -1,11 +1,12 @@
 #pragma once
-// The chain: six slots in series. Every slot delays its signal by the same fixed latency, so the
-// total latency never changes when modules are added, removed, switched off or moved.
+// The chain: up to sixteen insert slots in series, then two parallel sends (Space, Time) fed by the processed voice.
+// Every slot delays its signal by the same fixed latency, so the total latency never changes when modules
+// are added, removed, switched off or moved.
 #include "Modules.h"
 
 namespace chain
 {
-constexpr int slotCount = 6;
+constexpr int slotCount = 16;
 
 struct SlotState
 {
@@ -13,11 +14,20 @@ struct SlotState
     bool on = true;
     int preset = 0;
     std::array<float, maxKnobs> knobs {};   // real units
+    EqBands eq;                             // EQ slots only
+};
+
+struct SendState
+{
+    bool on = false;
+    int preset = 0;
+    std::array<float, maxKnobs> knobs {};   // real units
 };
 
 struct ChainSettings
 {
     std::array<SlotState, slotCount> slots;
+    std::array<SendState, sendCount> sends;
     int solo = -1;            // slot heard alone, -1: none
     float mix = 1;            // 0..1
     float outputDb = 0;
@@ -82,6 +92,10 @@ public:
         for (int t = 1; t < typeCount; ++t)
             padding[(size_t) t].prepare (total - modules[(size_t) t]->latency());
     }
+
+    /** The module playing in this slot, or nullptr. */
+    const Module* activeModule() const { return current == Type::empty || ! running ? nullptr : modules[(size_t) current].get(); }
+    Type activeType() const { return current; }
 
     void reset()
     {
@@ -153,6 +167,10 @@ public:
         for (auto& s : slots) s.setLatency (perSlot);
         inputDelay.prepare (perSlot * slotCount);
         dryL.assign ((size_t) block, 0.0f); dryR.assign ((size_t) block, 0.0f);
+        sendInL.assign ((size_t) block, 0.0f); sendInR.assign ((size_t) block, 0.0f);
+        sendTmpL.assign ((size_t) block, 0.0f); sendTmpR.assign ((size_t) block, 0.0f);
+        for (auto& e : sendEngines) e.prepare (rate, block);
+        for (auto& g : sendLevel) { g.reset (rate, 0.05); g.setCurrentAndTargetValue (0); }
         mix.reset (rate, 0.03); gain.reset (rate, 0.05); bypassFade.reset (rate, 0.02); input.reset (rate, 0.05);
         primed = false;
         inEnergy = outEnergy = 0; autoDb = 0;
@@ -167,6 +185,7 @@ public:
     void reset()
     {
         for (auto& s : slots) s.reset();
+        for (auto& e : sendEngines) e.reset();
         inputDelay.reset();
         inEnergy = outEnergy = 0; autoDb = 0;
     }
@@ -205,8 +224,48 @@ public:
                 context.bpm = c.bpm;
                 context.voiceType = c.voiceType;
                 context.analysis = &c.analysis;
+                context.eq = &slot.eq;
                 const bool active = slot.on && (c.solo < 0 || c.solo == s);
                 slots[(size_t) s].process (l, r, n, slot, active, context);
+            }
+
+            // Meters: the strongest compression of the chain, and the three bands of Match.
+            float gr = 0;
+            std::array<float, 3> bands {};
+            for (auto& sl : slots)
+                if (auto* m = sl.activeModule())
+                {
+                    gr = std::max (gr, m->gainReductionDb());
+                    if (sl.activeType() == Type::match)
+                        for (int b = 0; b < 3; ++b) bands[(size_t) b] = static_cast<const MatchModule*> (m)->bandReductionDb (b);
+                }
+            for (int b = 0; b < 3; ++b) matchBands[(size_t) b] = std::max (matchBands[(size_t) b].load(), bands[(size_t) b]);
+            reduction = std::max (reduction.load(), gr);
+
+            // Parallel sends: the processed voice feeds Space and Time, their returns are added to it.
+            std::copy (l, l + n, sendInL.begin());
+            std::copy (r, r + n, sendInR.begin());
+            for (int s = 0; s < sendCount; ++s)
+            {
+                const auto& st = c.sends[(size_t) s];
+                const bool on = st.on && c.solo < 0;
+                sendLevel[(size_t) s].setTargetValue (on ? 1.0f : 0.0f);
+                if (! on && ! sendLevel[(size_t) s].isSmoothing() && sendLevel[(size_t) s].getCurrentValue() <= 0)
+                {
+                    if (sendRunning[(size_t) s]) { sendEngines[(size_t) s].reset(); sendRunning[(size_t) s] = false; }
+                    continue;
+                }
+                sendRunning[(size_t) s] = true;
+                // The engine adds its return to (l, r); the fade applies to that return only.
+                std::copy (l, l + n, sendTmpL.begin());
+                std::copy (r, r + n, sendTmpR.begin());
+                sendEngines[(size_t) s].process (sendInL.data(), sendInR.data(), sendTmpL.data(), sendTmpR.data(), n, st.preset, st.knobs, c.bpm);
+                for (int i = 0; i < n; ++i)
+                {
+                    const float g = sendLevel[(size_t) s].getNextValue();
+                    l[i] += (sendTmpL[(size_t) i] - l[i]) * g;
+                    r[i] += (sendTmpR[(size_t) i] - r[i]) * g;
+                }
             }
 
             // Volume auto: the processed level follows the input level, slowly, while there is sound;
@@ -258,10 +317,15 @@ public:
     float autoGainDb() const { return autoDb; }
     /** Lets Volume auto catch up quickly for a moment (after loading a chain or a preset). */
     void requestFastAdapt() { fastRequest = true; }
-    std::atomic<float> inputPeak { 0 }, outputPeak { 0 };
+    std::atomic<float> inputPeak { 0 }, outputPeak { 0 }, reduction { 0 };
+    std::array<std::atomic<float>, 3> matchBands {};
 
 private:
     std::array<Slot, slotCount> slots;
+    std::array<SendEngine, sendCount> sendEngines { SendEngine (Send::space), SendEngine (Send::time) };
+    std::array<juce::SmoothedValue<float>, sendCount> sendLevel;
+    std::array<bool, sendCount> sendRunning {};
+    std::vector<float> sendInL, sendInR, sendTmpL, sendTmpR;
     Delay inputDelay;
     std::vector<float> dryL, dryR;
     juce::SmoothedValue<float> mix, gain, bypassFade, input;
